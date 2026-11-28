@@ -2,15 +2,7 @@
 
 namespace Yireo\DumpCmsContent\Test\Integration;
 
-use Magento\Cms\Api\BlockRepositoryInterface;
-use Magento\Cms\Api\Data\BlockInterface;
-use Magento\Cms\Api\Data\PageInterface;
-use Magento\Cms\Api\PageRepositoryInterface;
-use Magento\Cms\Model\BlockFactory;
-use Magento\Cms\Model\PageFactory;
 use Magento\Framework\App\Filesystem\DirectoryList;
-use Magento\Framework\Filesystem;
-use Magento\Framework\Filesystem\Directory\WriteInterface;
 use Magento\TestFramework\Helper\Bootstrap;
 use PHPUnit\Framework\TestCase;
 use Yireo\DumpCmsContent\Util\DumpCmsContent;
@@ -21,6 +13,8 @@ use Yireo\DumpCmsContent\Writer\DumpWriter;
  */
 class DumpCmsContentTest extends TestCase
 {
+    use CmsContentTrait;
+
     public function testDumpOnlyWritesInsideOutputFolder(): void
     {
         $block = $this->createBlock('x/../../../pub/yireo-dump-evil', '<p class="evil">evil</p>', [0]);
@@ -50,6 +44,18 @@ class DumpCmsContentTest extends TestCase
         $this->assertTrue($this->getVarDirectory()->isExist($file));
     }
 
+    public function testInactiveBlockIsOnlyDumpedWhenRequested(): void
+    {
+        $block = $this->createBlock('yireo-dump-inactive-block', '<p>inactive block</p>', [0], false);
+        $file = $this->getFile('cms-block', (int)$block->getId(), 'yireo-dump-inactive-block');
+
+        $this->getDumpCmsContent()->execute();
+        $this->assertFalse($this->getVarDirectory()->isExist($file));
+
+        $this->getDumpCmsContent()->execute(true);
+        $this->assertSame('<p>inactive block</p>', $this->getVarDirectory()->readFile($file));
+    }
+
     public function testSameIdentifierInDifferentStoresWritesSeparateFiles(): void
     {
         $block1 = $this->createBlock('yireo-dump-footer', 'footer all stores', [0]);
@@ -65,6 +71,49 @@ class DumpCmsContentTest extends TestCase
         $this->assertSame(
             'footer default store',
             $varDirectory->readFile($this->getFile('cms-block', (int)$block2->getId(), 'yireo-dump-footer'))
+        );
+    }
+
+    public function testPageIdentifierWithSubfolderIsFlattened(): void
+    {
+        $page = $this->createPage('yireo-dump/customer/faq', '<h1>FAQ</h1>');
+
+        $this->getDumpCmsContent()->execute();
+
+        $this->assertSame(
+            '<h1>FAQ</h1>',
+            $this->getVarDirectory()->readFile(
+                $this->getFile('cms-page', (int)$page->getId(), 'yireo-dump_customer_faq')
+            )
+        );
+    }
+
+    public function testReturnedCountMatchesFilesOnDisk(): void
+    {
+        $this->createBlock('yireo-dump-count-block', 'block');
+        $this->createPage('yireo-dump-count-page', 'page');
+        $this->createPage('yireo-dump-count-inactive', 'inactive', false);
+
+        $count = $this->getDumpCmsContent()->execute();
+        $this->assertGreaterThanOrEqual(2, $count);
+        $this->assertCount($count, $this->getDumpedFiles());
+
+        $countWithInactive = $this->getDumpCmsContent()->execute(true);
+        $this->assertSame($count + 1, $countWithInactive);
+        $this->assertCount($countWithInactive, $this->getDumpedFiles());
+    }
+
+    public function testContentIsWrittenRawWithoutParsingDirectives(): void
+    {
+        $content = '<div class="bg-red-500">{{widget type="Magento\\Cms\\Block\\Widget\\Block" block_id="footer"}}'
+            . '<img src="{{media url="wysiwyg/x.png"}}"/></div>';
+        $page = $this->createPage('yireo-dump-directives', $content);
+
+        $this->getDumpCmsContent()->execute();
+
+        $this->assertSame(
+            $content,
+            $this->getVarDirectory()->readFile($this->getFile('cms-page', (int)$page->getId(), 'yireo-dump-directives'))
         );
     }
 
@@ -89,50 +138,8 @@ class DumpCmsContentTest extends TestCase
         );
     }
 
-    /**
-     * @param int[] $storeIds
-     */
-    private function createBlock(string $identifier, string $content, array $storeIds): BlockInterface
-    {
-        $block = Bootstrap::getObjectManager()->get(BlockFactory::class)->create();
-        $block->setIdentifier($identifier);
-        $block->setTitle($identifier);
-        $block->setContent($content);
-        $block->setIsActive(true);
-        $block->setData('store_id', $storeIds);
-
-        return Bootstrap::getObjectManager()->get(BlockRepositoryInterface::class)->save($block);
-    }
-
-    private function createPage(string $identifier, string $content, bool $active): PageInterface
-    {
-        $page = Bootstrap::getObjectManager()->get(PageFactory::class)->create();
-        $page->setIdentifier($identifier);
-        $page->setTitle($identifier);
-        $page->setContent($content);
-        $page->setIsActive($active);
-        $page->setData('store_id', [0]);
-
-        return Bootstrap::getObjectManager()->get(PageRepositoryInterface::class)->save($page);
-    }
-
-    private function getFile(string $prefix, int $entityId, string $safeIdentifier): string
-    {
-        return DumpWriter::OUTPUT_FOLDER . '/' . $prefix . '-' . $entityId . '-' . $safeIdentifier . '.html';
-    }
-
     private function getDumpCmsContent(): DumpCmsContent
     {
         return Bootstrap::getObjectManager()->get(DumpCmsContent::class);
-    }
-
-    private function getVarDirectory(): WriteInterface
-    {
-        return $this->getFilesystem()->getDirectoryWrite(DirectoryList::VAR_DIR);
-    }
-
-    private function getFilesystem(): Filesystem
-    {
-        return Bootstrap::getObjectManager()->get(Filesystem::class);
     }
 }
