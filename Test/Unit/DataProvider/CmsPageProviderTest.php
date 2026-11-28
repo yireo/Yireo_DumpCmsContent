@@ -52,6 +52,8 @@ class CmsPageProviderTest extends TestCase
     /**
      * @param int[]|null $currentPages
      * @param array<int, array{string, mixed}>|null $filters
+     * @param-out int[] $currentPages
+     * @param-out array<int, array{string, mixed}> $filters
      */
     private function createSearchCriteriaBuilder(?array &$currentPages, ?array &$filters): SearchCriteriaBuilder
     {
